@@ -16,26 +16,32 @@ def init_db():
             transcript TEXT,
             predicted_label TEXT NOT NULL,
             confidence REAL NOT NULL,
-            client_ip TEXT
+            client_ip TEXT,
+            device_id TEXT
         )
     """)
+    cursor.execute("PRAGMA table_info(detections)")
+    existing_cols = [row[1] for row in cursor.fetchall()]
+    if "device_id" not in existing_cols:
+        cursor.execute("ALTER TABLE detections ADD COLUMN device_id TEXT")
     conn.commit()
     conn.close()
 
 
-def insert_detection(filename, transcript, predicted_label, confidence, client_ip=None):
+def insert_detection(filename, transcript, predicted_label, confidence, client_ip=None, device_id=None):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute("""
-        INSERT INTO detections (timestamp, filename, transcript, predicted_label, confidence, client_ip)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO detections (timestamp, filename, transcript, predicted_label, confidence, client_ip, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
     """, (
         datetime.now().isoformat(),
         filename,
         transcript,
         predicted_label,
         confidence,
-        client_ip
+        client_ip,
+        device_id
     ))
     conn.commit()
     inserted_id = cursor.lastrowid

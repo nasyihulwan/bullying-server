@@ -1,5 +1,6 @@
-from fastapi import FastAPI, UploadFile, File, Request, Query
+from fastapi import FastAPI, UploadFile, File, Form, Request, Query
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
 from typing import Optional
 import uvicorn, os, shutil
@@ -8,6 +9,13 @@ import model_service
 import database
 
 app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
 
 # ─── Konfigurasi ────────────────────────────────────────────
 SAVE_DIR = "audio_received"
@@ -69,7 +77,11 @@ def get_stats():
 
 # ─── Predict endpoint ────────────────────────────────────────
 @app.post("/predict")
-async def predict_endpoint(request: Request, file: UploadFile = File(...)):
+async def predict_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    device_id: Optional[str] = Form(default=None)
+):
     timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{timestamp_str}_{file.filename}"
     filepath = os.path.join(SAVE_DIR, filename)
@@ -89,7 +101,8 @@ async def predict_endpoint(request: Request, file: UploadFile = File(...)):
         transcript=result["transcript"],
         predicted_label=result["label"],
         confidence=result["confidence"],
-        client_ip=client_ip
+        client_ip=client_ip,
+        device_id=device_id
     )
 
     return {
@@ -97,7 +110,8 @@ async def predict_endpoint(request: Request, file: UploadFile = File(...)):
         "filename": filename,
         "label": result["label"],
         "confidence": result["confidence"],
-        "transcript": result["transcript"]
+        "transcript": result["transcript"],
+        "device_id": device_id
     }
 
 # ─── History endpoint ────────────────────────────────────────

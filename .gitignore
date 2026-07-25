@@ -4,3 +4,8 @@ audio_received/
 // Context Claude
 context.md
 memory/
+
+// Runtime
+__pycache__/
+*.pyc
+bullying_detection.db

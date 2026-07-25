@@ -1,0 +1,14 @@
+[Unit]
+Description=Bullying Detector API (FastAPI/uvicorn)
+After=network.target
+
+[Service]
+Type=simple
+User=deploy
+WorkingDirectory=/opt/bullying-server
+ExecStart=/opt/bullying-server/venv/bin/uvicorn server:app --host 0.0.0.0 --port 8000
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
