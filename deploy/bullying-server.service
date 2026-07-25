@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-User=deploy
+User=root
 WorkingDirectory=/opt/bullying-server
 ExecStart=/opt/bullying-server/venv/bin/uvicorn server:app --host 0.0.0.0 --port 8000
 Restart=on-failure
