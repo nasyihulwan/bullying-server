@@ -9,3 +9,6 @@ memory/
 __pycache__/
 *.pyc
 bullying_detection.db
+
+// Whisper local testing tooling
+whisper_local_test/

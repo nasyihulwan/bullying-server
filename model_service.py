@@ -10,6 +10,15 @@ MODEL_DIR = os.path.join(os.path.dirname(__file__), "model_artifacts")
 SAMPLE_RATE = 16000
 N_MFCC = 13
 
+# Dua gate independen, sengaja dipisah biar nggak saling menutupi:
+# - NO_SPEECH_PROB_THRESHOLD: audio ini beneran ada speech-nya atau cuma noise?
+#   (ketukan, gesekan, dst) — sinyal dari Whisper, tidak terkait opini classifier.
+# - MIN_CONFIDENCE_THRESHOLD: kalau ini speech asli tapi classifier-nya nggak yakin
+#   sama sekali (confidence sangat rendah) — sengaja diset rendah (0.3) supaya
+#   prediksi yang punya sinyal nyata (misal 0.45) tetap lolos, bukan ketutup lagi.
+NO_SPEECH_PROB_THRESHOLD = 0.6
+MIN_CONFIDENCE_THRESHOLD = 0.3
+
 _knn_model = None
 _tfidf_vectorizer = None
 _tfidf_svd = None
@@ -34,10 +43,9 @@ def load_artifacts():
     with open(os.path.join(MODEL_DIR, "feature_weights.json")) as f:
         _feature_weights = json.load(f)
 
-    # "base" dipilih untuk keseimbangan kecepatan di CPU laptop saat inference real-time.
-    # Ganti ke "small" kalau akurasi transkripsi Sunda/ID-Gaul kurang memadai dan latency
-    # masih bisa ditoleransi.
-    _whisper_model = whisper.load_model("base")
+    # Upgrade dari "base": akurasi transkripsi ID-Gaul/Sunda kurang memadai (banyak
+    # gibberish di transkrip nyata), latency lebih besar masih bisa ditoleransi.
+    _whisper_model = whisper.load_model("small")
 
     print("Semua artifact model berhasil dimuat.")
 
@@ -65,7 +73,12 @@ def clean_text(text):
 
 def transcribe_audio(filepath):
     result = _whisper_model.transcribe(filepath, language="id", fp16=False)
-    return result["text"].strip()
+    segments = result.get("segments", [])
+    if segments:
+        no_speech_prob = sum(s["no_speech_prob"] for s in segments) / len(segments)
+    else:
+        no_speech_prob = 1.0
+    return result["text"].strip(), no_speech_prob
 
 
 def predict(filepath):
@@ -75,7 +88,7 @@ def predict(filepath):
     mfcc_vec = extract_mfcc_features(filepath).reshape(1, -1)
     mfcc_scaled = _scaler_mfcc.transform(mfcc_vec)
 
-    transcript = transcribe_audio(filepath)
+    transcript, no_speech_prob = transcribe_audio(filepath)
     text_clean = clean_text(transcript)
 
     tfidf_vec = _tfidf_vectorizer.transform([text_clean]).toarray()
@@ -96,8 +109,21 @@ def predict(filepath):
     else:
         confidence = None
 
+    is_no_speech = no_speech_prob >= NO_SPEECH_PROB_THRESHOLD or not text_clean
+    is_low_confidence = confidence is not None and confidence < MIN_CONFIDENCE_THRESHOLD
+
+    filtered_reason = None
+    if is_no_speech:
+        pred_label = "Normal"
+        filtered_reason = "no_speech"
+    elif is_low_confidence:
+        pred_label = "Normal"
+        filtered_reason = "low_confidence"
+
     return {
         "label": pred_label,
         "confidence": confidence,
-        "transcript": transcript
+        "filtered_reason": filtered_reason,
+        "transcript": transcript,
+        "no_speech_prob": round(no_speech_prob, 3),
     }

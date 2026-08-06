@@ -2,6 +2,7 @@ from fastapi import FastAPI, UploadFile, File, Form, Request, Query
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 import uvicorn, os, shutil
 
@@ -83,7 +84,8 @@ async def predict_endpoint(
     device_id: Optional[str] = Form(default=None)
 ):
     timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"{timestamp_str}_{file.filename}"
+    safe_name = Path(file.filename or "audio.wav").name
+    filename = f"{timestamp_str}_{safe_name}"
     filepath = os.path.join(SAVE_DIR, filename)
 
     with open(filepath, "wb") as f:
@@ -111,6 +113,8 @@ async def predict_endpoint(
         "label": result["label"],
         "confidence": result["confidence"],
         "transcript": result["transcript"],
+        "no_speech_prob": result["no_speech_prob"],
+        "filtered_reason": result["filtered_reason"],
         "device_id": device_id
     }
 
