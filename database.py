@@ -24,6 +24,25 @@ def init_db():
     existing_cols = [row[1] for row in cursor.fetchall()]
     if "device_id" not in existing_cols:
         cursor.execute("ALTER TABLE detections ADD COLUMN device_id TEXT")
+    # Tabel baru: students. TIDAK mengubah struktur tabel `detections` yang
+    # sudah berjalan di production — relasi dibuat "lunak" (soft relation)
+    # lewat pencocokan kolom device_id di kedua tabel, bukan FOREIGN KEY SQL
+    # literal. Ini supaya baris `detections` lama yang device_id-nya belum
+    # terdaftar di `students` (atau NULL) tetap valid dan tidak ada risiko
+    # migrasi/backfill terhadap data production yang sudah ada.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS students (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            kelas TEXT NOT NULL,
+            nis TEXT,
+            no_absen INTEGER,
+            device_id TEXT UNIQUE,
+            parent_name TEXT,
+            parent_phone TEXT,
+            created_at TEXT NOT NULL
+        )
+    """)
     conn.commit()
     conn.close()
 
@@ -92,3 +111,149 @@ def get_stats():
 
     conn.close()
     return {"total_detections": total, "per_label": per_label}
+
+# ─── Students ──────────────────────────────────────────────────
+# Relasi ke `detections` dilakukan lewat pencocokan kolom device_id
+# (students.device_id == detections.device_id), bukan foreign key SQL.
+# Pastikan device_id yang didaftarkan di sini SAMA PERSIS dengan device_id
+# yang dikirim firmware/aplikasi saat memanggil POST /predict, karena
+# relasinya murni string matching.
+
+def insert_student(name, kelas, nis=None, no_absen=None, device_id=None,
+                    parent_name=None, parent_phone=None):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            INSERT INTO students (name, kelas, nis, no_absen, device_id,
+                                   parent_name, parent_phone, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            name, kelas, nis, no_absen, device_id,
+            parent_name, parent_phone, datetime.now().isoformat()
+        ))
+        conn.commit()
+        inserted_id = cursor.lastrowid
+        return inserted_id
+    except sqlite3.IntegrityError as e:
+        # device_id sudah dipakai siswa lain (kolom UNIQUE)
+        raise ValueError(f"device_id '{device_id}' sudah terdaftar untuk siswa lain") from e
+    finally:
+        conn.close()
+
+
+def get_students():
+    """Daftar semua siswa, dilengkapi ringkasan deteksi (real, hasil JOIN
+    ke tabel detections lewat device_id) — bukan angka fiktif."""
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT
+            s.id, s.name, s.kelas, s.nis, s.no_absen, s.device_id,
+            s.parent_name, s.parent_phone, s.created_at,
+            COUNT(d.id) AS total_detections,
+            MAX(d.timestamp) AS last_detection_at,
+            (
+                SELECT d2.predicted_label FROM detections d2
+                WHERE d2.device_id = s.device_id
+                ORDER BY d2.timestamp DESC LIMIT 1
+            ) AS last_label
+        FROM students s
+        LEFT JOIN detections d ON d.device_id = s.device_id
+        GROUP BY s.id
+        ORDER BY s.id ASC
+    """)
+    rows = cursor.fetchall()
+    conn.close()
+    return [dict(row) for row in rows]
+
+
+def get_student(student_id):
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT
+            s.id, s.name, s.kelas, s.nis, s.no_absen, s.device_id,
+            s.parent_name, s.parent_phone, s.created_at,
+            COUNT(d.id) AS total_detections,
+            MAX(d.timestamp) AS last_detection_at,
+            (
+                SELECT d2.predicted_label FROM detections d2
+                WHERE d2.device_id = s.device_id
+                ORDER BY d2.timestamp DESC LIMIT 1
+            ) AS last_label
+        FROM students s
+        LEFT JOIN detections d ON d.device_id = s.device_id
+        WHERE s.id = ?
+        GROUP BY s.id
+    """, (student_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def update_student(student_id, name=None, kelas=None, nis=None, no_absen=None,
+                    device_id=None, parent_name=None, parent_phone=None):
+    existing = get_student(student_id)
+    if existing is None:
+        return None
+
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            UPDATE students
+            SET name = ?, kelas = ?, nis = ?, no_absen = ?, device_id = ?,
+                parent_name = ?, parent_phone = ?
+            WHERE id = ?
+        """, (
+            name if name is not None else existing["name"],
+            kelas if kelas is not None else existing["kelas"],
+            nis if nis is not None else existing["nis"],
+            no_absen if no_absen is not None else existing["no_absen"],
+            device_id if device_id is not None else existing["device_id"],
+            parent_name if parent_name is not None else existing["parent_name"],
+            parent_phone if parent_phone is not None else existing["parent_phone"],
+            student_id
+        ))
+        conn.commit()
+        return cursor.rowcount
+    except sqlite3.IntegrityError as e:
+        raise ValueError(f"device_id '{device_id}' sudah terdaftar untuk siswa lain") from e
+    finally:
+        conn.close()
+
+
+def delete_student(student_id):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM students WHERE id = ?", (student_id,))
+    conn.commit()
+    deleted = cursor.rowcount
+    conn.close()
+    return deleted
+
+
+def get_detections_for_student(student_id, limit=100):
+    """Daftar deteksi milik SATU siswa saja, direlasikan lewat device_id.
+    Ini yang dipakai untuk tampilan 'Murid diklik -> daftar deteksi dia saja'."""
+    student = get_student(student_id)
+    if student is None:
+        return None, []
+    if not student["device_id"]:
+        return student, []
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT * FROM detections
+        WHERE device_id = ?
+        ORDER BY timestamp DESC
+        LIMIT ?
+    """, (student["device_id"], limit))
+    rows = cursor.fetchall()
+    conn.close()
+    return student, [dict(row) for row in rows]
