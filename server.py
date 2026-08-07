@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 import uvicorn, os, shutil
+from pydantic import BaseModel
 
 import model_service
 import database
@@ -21,6 +22,26 @@ app.add_middleware(
 # ─── Konfigurasi ────────────────────────────────────────────
 SAVE_DIR = "audio_received"
 os.makedirs(SAVE_DIR, exist_ok=True)
+
+# ─── Skema request untuk endpoint siswa ──────────────────────
+class StudentIn(BaseModel):
+    name: str
+    kelas: str
+    nis: Optional[str] = None
+    no_absen: Optional[int] = None
+    device_id: Optional[str] = None
+    parent_name: Optional[str] = None
+    parent_phone: Optional[str] = None
+
+
+class StudentUpdate(BaseModel):
+    name: Optional[str] = None
+    kelas: Optional[str] = None
+    nis: Optional[str] = None
+    no_absen: Optional[int] = None
+    device_id: Optional[str] = None
+    parent_name: Optional[str] = None
+    parent_phone: Optional[str] = None
 
 # ─── Counter sesi ────────────────────────────────────────────
 stats = {
@@ -151,9 +172,90 @@ def detection_stats_endpoint():
     return database.get_stats()
 
 # ─── Root ────────────────────────────────────────────────────
+# ─── Students CRUD ───────────────────────────────────────────
+# Relasi ke tabel `detections` yang sudah ada dilakukan lewat pencocokan
+# device_id (lihat database.py). Endpoint ini dipakai aplikasi mobile untuk
+# fitur "Murid".
+
+@app.post("/students")
+def create_student(payload: StudentIn):
+    try:
+        new_id = database.insert_student(
+            name=payload.name,
+            kelas=payload.kelas,
+            nis=payload.nis,
+            no_absen=payload.no_absen,
+            device_id=payload.device_id,
+            parent_name=payload.parent_name,
+            parent_phone=payload.parent_phone,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return database.get_student(new_id)
+
+
+@app.get("/students")
+def list_students():
+    results = database.get_students()
+    return {"count": len(results), "results": results}
+
+
+@app.get("/students/{student_id}")
+def get_student(student_id: int):
+    student = database.get_student(student_id)
+    if student is None:
+        raise HTTPException(status_code=404, detail="Siswa tidak ditemukan")
+    return student
+
+
+@app.put("/students/{student_id}")
+def edit_student(student_id: int, payload: StudentUpdate):
+    try:
+        updated = database.update_student(
+            student_id,
+            name=payload.name,
+            kelas=payload.kelas,
+            nis=payload.nis,
+            no_absen=payload.no_absen,
+            device_id=payload.device_id,
+            parent_name=payload.parent_name,
+            parent_phone=payload.parent_phone,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Siswa tidak ditemukan")
+    return database.get_student(student_id)
+
+
+@app.delete("/students/{student_id}")
+def remove_student(student_id: int):
+    deleted = database.delete_student(student_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Siswa tidak ditemukan")
+    return {"status": "deleted", "id": student_id}
+
+
+@app.get("/students/{student_id}/detections")
+def student_detections(student_id: int, limit: int = Query(default=100, le=500)):
+    """Daftar deteksi milik SATU siswa saja (direlasikan lewat device_id).
+    Dipakai halaman Laporan: Murid diklik -> hanya deteksi milik dia."""
+    student, results = database.get_detections_for_student(student_id, limit=limit)
+    if student is None:
+        raise HTTPException(status_code=404, detail="Siswa tidak ditemukan")
+    return {"student": student, "count": len(results), "results": results}
+
+
+# ─── Root ────────────────────────────────────────────────────
 @app.get("/")
 def root():
-    return {"status": "running", "endpoints": ["/upload", "/stats", "/predict", "/history", "/detection-stats"]}
+    return {
+        "status": "running",
+        "endpoints": [
+            "/upload", "/stats", "/predict", "/history", "/detection-stats",
+            "/students", "/students/{id}", "/students/{id}/detections"
+        ]
+    }
 
 # ─────────────────────────────────────────────────────────────
 if __name__ == "__main__":

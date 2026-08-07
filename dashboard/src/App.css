@@ -263,6 +263,11 @@ tbody tr:last-child td {
   color: var(--text-muted);
 }
 
+.audio-cell audio {
+  height: 30px;
+  width: 200px;
+}
+
 .empty-row {
   text-align: center;
   color: var(--text-muted);
