@@ -1,5 +1,5 @@
 from fastapi import FastAPI, UploadFile, File, Form, Request, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
 from pathlib import Path
@@ -117,6 +117,15 @@ async def predict_endpoint(
         "filtered_reason": result["filtered_reason"],
         "device_id": device_id
     }
+
+# ─── Audio playback endpoint ─────────────────────────────────
+@app.get("/audio/{filename}")
+def get_audio(filename: str):
+    safe_name = Path(filename).name
+    filepath = os.path.join(SAVE_DIR, safe_name)
+    if not os.path.isfile(filepath):
+        return JSONResponse(status_code=404, content={"error": "file not found"})
+    return FileResponse(filepath, media_type="audio/wav")
 
 # ─── History endpoint ────────────────────────────────────────
 @app.get("/history")

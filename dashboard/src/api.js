@@ -30,4 +30,8 @@ export async function predictAudio(blob, filename, deviceId) {
   return res.json()
 }
 
+export function getAudioUrl(filename) {
+  return `${API_BASE}/audio/${encodeURIComponent(filename)}`
+}
+
 export { API_BASE }

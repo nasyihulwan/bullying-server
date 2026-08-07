@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { getHistory, getStats } from './api'
+import { getHistory, getStats, getAudioUrl } from './api'
 import { LABEL_COLOR, LabelBadge } from './LabelBadge'
 import RecordPanel from './RecordPanel'
 import './App.css'
@@ -143,12 +143,13 @@ export default function App() {
                 <th>Label</th>
                 <th className="num">Confidence</th>
                 <th>Transkrip</th>
+                <th>Audio</th>
               </tr>
             </thead>
             <tbody>
               {history.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="empty-row">
+                  <td colSpan={6} className="empty-row">
                     {firstLoad.current ? 'Memuat...' : 'Belum ada deteksi'}
                   </td>
                 </tr>
@@ -163,6 +164,13 @@ export default function App() {
                   </td>
                   <td className="transcript" title={row.transcript || ''}>
                     {row.transcript || <span className="muted">(kosong)</span>}
+                  </td>
+                  <td className="audio-cell">
+                    {row.filename ? (
+                      <audio controls preload="none" src={getAudioUrl(row.filename)} />
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
                   </td>
                 </tr>
               ))}
