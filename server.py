@@ -104,9 +104,10 @@ async def predict_endpoint(
     file: UploadFile = File(...),
     device_id: Optional[str] = Form(default=None)
 ):
-    timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+    timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     safe_name = Path(file.filename or "audio.wav").name
-    filename = f"{timestamp_str}_{safe_name}"
+    dev_tag = Path(device_id).name if device_id else "unknown"
+    filename = f"{timestamp_str}_{dev_tag}_{safe_name}"
     filepath = os.path.join(SAVE_DIR, filename)
 
     with open(filepath, "wb") as f:
@@ -125,7 +126,8 @@ async def predict_endpoint(
         predicted_label=result["label"],
         confidence=result["confidence"],
         client_ip=client_ip,
-        device_id=device_id
+        device_id=device_id,
+        filtered_reason=result["filtered_reason"]
     )
 
     return {
@@ -135,6 +137,8 @@ async def predict_endpoint(
         "confidence": result["confidence"],
         "transcript": result["transcript"],
         "no_speech_prob": result["no_speech_prob"],
+        "avg_logprob": result["avg_logprob"],
+        "compression_ratio": result["compression_ratio"],
         "filtered_reason": result["filtered_reason"],
         "device_id": device_id
     }
@@ -168,8 +172,11 @@ def history_endpoint(
 
 # ─── Detection stats endpoint ────────────────────────────────
 @app.get("/detection-stats")
-def detection_stats_endpoint():
-    return database.get_stats()
+def detection_stats_endpoint(
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
+):
+    return database.get_stats(start_date=start_date, end_date=end_date)
 
 # ─── Root ────────────────────────────────────────────────────
 # ─── Students CRUD ───────────────────────────────────────────

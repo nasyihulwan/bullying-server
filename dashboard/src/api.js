@@ -6,15 +6,34 @@ async function getJSON(path) {
   return res.json()
 }
 
-export function getHistory({ label, limit = 100 } = {}) {
+// .input datetime-local ("YYYY-MM-DDTHH:mm") tidak punya detik — tambahkan
+// batas detik eksplisit biar filter "sampai" ikut mencakup seluruh menit itu
+function toRangeStart(localValue) {
+  return localValue ? `${localValue}:00` : undefined
+}
+function toRangeEnd(localValue) {
+  return localValue ? `${localValue}:59.999999` : undefined
+}
+
+export function getHistory({ label, startDate, endDate, limit = 100 } = {}) {
   const params = new URLSearchParams()
   if (label) params.set('label', label)
+  const start = toRangeStart(startDate)
+  const end = toRangeEnd(endDate)
+  if (start) params.set('start_date', start)
+  if (end) params.set('end_date', end)
   params.set('limit', String(limit))
   return getJSON(`/history?${params.toString()}`)
 }
 
-export function getStats() {
-  return getJSON('/detection-stats')
+export function getStats({ startDate, endDate } = {}) {
+  const params = new URLSearchParams()
+  const start = toRangeStart(startDate)
+  const end = toRangeEnd(endDate)
+  if (start) params.set('start_date', start)
+  if (end) params.set('end_date', end)
+  const qs = params.toString()
+  return getJSON(qs ? `/detection-stats?${qs}` : '/detection-stats')
 }
 
 export async function predictAudio(blob, filename, deviceId) {

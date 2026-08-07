@@ -6,6 +6,12 @@ import './App.css'
 
 const LABELS = ['Normal', 'Ejekan', 'Ancaman', 'Makian', 'Pengucilan']
 
+const FILTER_REASON_LABEL = {
+  no_speech: 'Noise/senyap — Whisper menilai audio ini kemungkinan bukan ucapan',
+  hallucinated_transcript: 'Transkrip dicurigai halusinasi Whisper (audio tidak jelas)',
+  low_confidence: 'Classifier tidak yakin — confidence di bawah ambang batas',
+}
+
 const POLL_MS = 5000
 
 function timeAgo(isoString) {
@@ -19,10 +25,23 @@ function timeAgo(isoString) {
   return new Date(isoString).toLocaleDateString('id-ID')
 }
 
+function formatTimestamp(isoString) {
+  return new Date(isoString).toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+}
+
 export default function App() {
   const [stats, setStats] = useState(null)
   const [history, setHistory] = useState([])
   const [labelFilter, setLabelFilter] = useState('')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
   const [error, setError] = useState(null)
   const [lastUpdated, setLastUpdated] = useState(null)
   const firstLoad = useRef(true)
@@ -32,9 +51,10 @@ export default function App() {
 
     async function poll() {
       try {
+        const range = { startDate: dateFrom || undefined, endDate: dateTo || undefined }
         const [s, h] = await Promise.all([
-          getStats(),
-          getHistory({ label: labelFilter || undefined, limit: 50 }),
+          getStats(range),
+          getHistory({ label: labelFilter || undefined, ...range, limit: 50 }),
         ])
         if (cancelled) return
         setStats(s)
@@ -54,7 +74,12 @@ export default function App() {
       cancelled = true
       clearInterval(id)
     }
-  }, [labelFilter])
+  }, [labelFilter, dateFrom, dateTo])
+
+  function resetDateRange() {
+    setDateFrom('')
+    setDateTo('')
+  }
 
   const total = stats?.total_detections ?? 0
   const perLabel = stats?.per_label ?? {}
@@ -81,6 +106,41 @@ export default function App() {
       {error && <div className="error-banner">Gagal fetch data: {error}</div>}
 
       <RecordPanel />
+
+      <section className="panel date-range-panel">
+        <div className="date-range-row">
+          <label className="date-field">
+            <span>Dari</span>
+            <input
+              type="datetime-local"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(e) => setDateFrom(e.target.value)}
+            />
+          </label>
+          <label className="date-field">
+            <span>Sampai</span>
+            <input
+              type="datetime-local"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={(e) => setDateTo(e.target.value)}
+            />
+          </label>
+          {(dateFrom || dateTo) && (
+            <button type="button" className="date-reset-btn" onClick={resetDateRange}>
+              Reset periode
+            </button>
+          )}
+        </div>
+        {(dateFrom || dateTo) && (
+          <p className="date-range-hint">
+            Menampilkan data {dateFrom ? `dari ${formatTimestamp(dateFrom)}` : 'dari awal'}
+            {' '}
+            {dateTo ? `sampai ${formatTimestamp(dateTo)}` : 'sampai sekarang'} — berlaku untuk semua statistik & riwayat di bawah.
+          </p>
+        )}
+      </section>
 
       <section className="tiles">
         <div className="tile">
@@ -155,15 +215,28 @@ export default function App() {
                 </tr>
               )}
               {history.map((row) => (
-                <tr key={row.id}>
-                  <td title={row.timestamp}>{timeAgo(row.timestamp)}</td>
+                <tr key={row.id} className={row.filtered_reason ? 'row-flagged' : undefined}>
+                  <td className="timestamp-cell" title={row.timestamp}>
+                    <span className="timestamp-abs">{formatTimestamp(row.timestamp)}</span>
+                    <span className="timestamp-rel muted">{timeAgo(row.timestamp)}</span>
+                  </td>
                   <td>{row.device_id || <span className="muted">—</span>}</td>
                   <td><LabelBadge label={row.predicted_label} /></td>
                   <td className="num">
                     {row.confidence != null ? `${Math.round(row.confidence * 100)}%` : '—'}
                   </td>
-                  <td className="transcript" title={row.transcript || ''}>
-                    {row.transcript || <span className="muted">(kosong)</span>}
+                  <td className="transcript-cell">
+                    {row.filtered_reason && (
+                      <span
+                        className="filter-badge"
+                        title={FILTER_REASON_LABEL[row.filtered_reason] || row.filtered_reason}
+                      >
+                        ⚠ {row.filtered_reason}
+                      </span>
+                    )}
+                    <span className="transcript" title={row.transcript || ''}>
+                      {row.transcript || <span className="muted">(kosong)</span>}
+                    </span>
                   </td>
                   <td className="audio-cell">
                     {row.filename ? (

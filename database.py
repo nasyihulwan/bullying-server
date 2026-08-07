@@ -24,6 +24,13 @@ def init_db():
     existing_cols = [row[1] for row in cursor.fetchall()]
     if "device_id" not in existing_cols:
         cursor.execute("ALTER TABLE detections ADD COLUMN device_id TEXT")
+    if "filtered_reason" not in existing_cols:
+        # NULL = prediksi murni dari classifier; terisi = label di-override paksa
+        # jadi "Normal" oleh gate no_speech/hallucinated/low_confidence di model_service.py.
+        # Transkrip TETAP disimpan apa adanya (tidak diganti placeholder) supaya tetap
+        # bisa diverifikasi manual — kolom ini cuma buat dashboard nandain baris yang
+        # perlu dicurigai, bukan buat menyembunyikan data.
+        cursor.execute("ALTER TABLE detections ADD COLUMN filtered_reason TEXT")
     # Tabel baru: students. TIDAK mengubah struktur tabel `detections` yang
     # sudah berjalan di production — relasi dibuat "lunak" (soft relation)
     # lewat pencocokan kolom device_id di kedua tabel, bukan FOREIGN KEY SQL
@@ -47,12 +54,14 @@ def init_db():
     conn.close()
 
 
-def insert_detection(filename, transcript, predicted_label, confidence, client_ip=None, device_id=None):
+def insert_detection(filename, transcript, predicted_label, confidence, client_ip=None,
+                      device_id=None, filtered_reason=None):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute("""
-        INSERT INTO detections (timestamp, filename, transcript, predicted_label, confidence, client_ip, device_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO detections
+            (timestamp, filename, transcript, predicted_label, confidence, client_ip, device_id, filtered_reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         datetime.now().isoformat(),
         filename,
@@ -60,7 +69,8 @@ def insert_detection(filename, transcript, predicted_label, confidence, client_i
         predicted_label,
         confidence,
         client_ip,
-        device_id
+        device_id,
+        filtered_reason
     ))
     conn.commit()
     inserted_id = cursor.lastrowid
@@ -99,14 +109,26 @@ def get_history(label=None, start_date=None, end_date=None, min_confidence=None,
     return [dict(row) for row in rows]
 
 
-def get_stats():
+def get_stats(start_date=None, end_date=None):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
-    cursor.execute("SELECT COUNT(*) FROM detections")
+    where = " WHERE 1=1"
+    params = []
+    if start_date:
+        where += " AND timestamp >= ?"
+        params.append(start_date)
+    if end_date:
+        where += " AND timestamp <= ?"
+        params.append(end_date)
+
+    cursor.execute(f"SELECT COUNT(*) FROM detections{where}", params)
     total = cursor.fetchone()[0]
 
-    cursor.execute("SELECT predicted_label, COUNT(*) FROM detections GROUP BY predicted_label")
+    cursor.execute(
+        f"SELECT predicted_label, COUNT(*) FROM detections{where} GROUP BY predicted_label",
+        params
+    )
     per_label = dict(cursor.fetchall())
 
     conn.close()

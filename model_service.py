@@ -10,13 +10,20 @@ MODEL_DIR = os.path.join(os.path.dirname(__file__), "model_artifacts")
 SAMPLE_RATE = 16000
 N_MFCC = 13
 
-# Dua gate independen, sengaja dipisah biar nggak saling menutupi:
+# Tiga gate independen, sengaja dipisah biar nggak saling menutupi:
 # - NO_SPEECH_PROB_THRESHOLD: audio ini beneran ada speech-nya atau cuma noise?
 #   (ketukan, gesekan, dst) — sinyal dari Whisper, tidak terkait opini classifier.
+#   Cuma menangkap keheningan; noise yang ada energi tapi bukan ucapan jelas bisa lolos.
+# - AVG_LOGPROB_THRESHOLD / COMPRESSION_RATIO_THRESHOLD: Whisper "mengarang" teks
+#   (halusinasi umum, mis. "terima kasih") saat audionya noise/tidak jelas — dua nilai
+#   ini bawaan Whisper sendiri untuk mendeteksi decode yang gagal/tidak yakin, dipakai
+#   ulang di sini sebagai gate independen dari no_speech_prob.
 # - MIN_CONFIDENCE_THRESHOLD: kalau ini speech asli tapi classifier-nya nggak yakin
 #   sama sekali (confidence sangat rendah) — sengaja diset rendah (0.3) supaya
 #   prediksi yang punya sinyal nyata (misal 0.45) tetap lolos, bukan ketutup lagi.
 NO_SPEECH_PROB_THRESHOLD = 0.6
+AVG_LOGPROB_THRESHOLD = -1.0
+COMPRESSION_RATIO_THRESHOLD = 2.4
 MIN_CONFIDENCE_THRESHOLD = 0.3
 
 _knn_model = None
@@ -76,9 +83,13 @@ def transcribe_audio(filepath):
     segments = result.get("segments", [])
     if segments:
         no_speech_prob = sum(s["no_speech_prob"] for s in segments) / len(segments)
+        avg_logprob = sum(s["avg_logprob"] for s in segments) / len(segments)
+        compression_ratio = sum(s["compression_ratio"] for s in segments) / len(segments)
     else:
         no_speech_prob = 1.0
-    return result["text"].strip(), no_speech_prob
+        avg_logprob = 0.0        # netral — is_no_speech sudah pasti True lewat no_speech_prob
+        compression_ratio = 1.0  # netral — idem
+    return result["text"].strip(), no_speech_prob, avg_logprob, compression_ratio
 
 
 def predict(filepath):
@@ -88,7 +99,7 @@ def predict(filepath):
     mfcc_vec = extract_mfcc_features(filepath).reshape(1, -1)
     mfcc_scaled = _scaler_mfcc.transform(mfcc_vec)
 
-    transcript, no_speech_prob = transcribe_audio(filepath)
+    transcript, no_speech_prob, avg_logprob, compression_ratio = transcribe_audio(filepath)
     text_clean = clean_text(transcript)
 
     tfidf_vec = _tfidf_vectorizer.transform([text_clean]).toarray()
@@ -110,12 +121,19 @@ def predict(filepath):
         confidence = None
 
     is_no_speech = no_speech_prob >= NO_SPEECH_PROB_THRESHOLD or not text_clean
+    is_hallucinated = (
+        avg_logprob < AVG_LOGPROB_THRESHOLD
+        or compression_ratio > COMPRESSION_RATIO_THRESHOLD
+    )
     is_low_confidence = confidence is not None and confidence < MIN_CONFIDENCE_THRESHOLD
 
     filtered_reason = None
     if is_no_speech:
         pred_label = "Normal"
         filtered_reason = "no_speech"
+    elif is_hallucinated:
+        pred_label = "Normal"
+        filtered_reason = "hallucinated_transcript"
     elif is_low_confidence:
         pred_label = "Normal"
         filtered_reason = "low_confidence"
@@ -126,4 +144,6 @@ def predict(filepath):
         "filtered_reason": filtered_reason,
         "transcript": transcript,
         "no_speech_prob": round(no_speech_prob, 3),
+        "avg_logprob": round(avg_logprob, 3),
+        "compression_ratio": round(compression_ratio, 3),
     }
