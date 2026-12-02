@@ -4,11 +4,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
-import uvicorn, os, shutil
+import uvicorn, os
 from pydantic import BaseModel
 
 import model_service
 import database
+import utterance_buffer
 
 app = FastAPI()
 
@@ -102,8 +103,27 @@ def get_stats():
 async def predict_endpoint(
     request: Request,
     file: UploadFile = File(...),
-    device_id: Optional[str] = Form(default=None)
+    device_id: Optional[str] = Form(default=None),
+    utterance_id: Optional[str] = Form(default=None),
+    seq: int = Form(default=1),
+    is_last: bool = Form(default=True),
 ):
+    data = await file.read()
+
+    # .Device lama (firmware belum update) nggak kirim utterance_id -- treat sebagai
+    # .utterance 1-chunk sendiri biar tetap kompatibel, nggak numpuk ke buffer siapa pun.
+    uid = utterance_id or f"legacy_{device_id}_{datetime.now().timestamp()}"
+    utterance_buffer.add_chunk(uid, seq, data, device_id)
+
+    if not is_last:
+        # .Masih ada potongan lanjutan yang ditunggu -- jangan transkripsi dulu,
+        # .cuma buffer. Hemat compute (dulu tiap potongan ditranskripsi walau nanti
+        # .dibuang) sekaligus nyegah transkrip ngaco dari fragmen yang nggak selaras
+        # .batas kata (lihat context.md BullyingDetector, temuan tes v5.10).
+        return {"status": "buffered", "utterance_id": uid, "seq": seq}
+
+    combined_wav = utterance_buffer.finalize(uid)
+
     timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     safe_name = Path(file.filename or "audio.wav").name
     dev_tag = Path(device_id).name if device_id else "unknown"
@@ -111,7 +131,7 @@ async def predict_endpoint(
     filepath = os.path.join(SAVE_DIR, filename)
 
     with open(filepath, "wb") as f:
-        shutil.copyfileobj(file.file, f)
+        f.write(combined_wav)
 
     try:
         result = model_service.predict(filepath)

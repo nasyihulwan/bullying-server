@@ -4,7 +4,7 @@ import json
 import numpy as np
 import librosa
 import joblib
-import whisper
+from faster_whisper import WhisperModel
 
 MODEL_DIR = os.path.join(os.path.dirname(__file__), "model_artifacts")
 SAMPLE_RATE = 16000
@@ -21,10 +21,38 @@ N_MFCC = 13
 # - MIN_CONFIDENCE_THRESHOLD: kalau ini speech asli tapi classifier-nya nggak yakin
 #   sama sekali (confidence sangat rendah) — sengaja diset rendah (0.3) supaya
 #   prediksi yang punya sinyal nyata (misal 0.45) tetap lolos, bukan ketutup lagi.
+#
+# PERNAH DICOBA & DI-REVERT (2026-08-11): sempat nurunin NO_SPEECH_PROB_THRESHOLD ke
+# 0.45 + nambah gate BOILERPLATE_HALLUCINATIONS (daftar frasa "terima kasih" dkk),
+# dipicu kasus id=294 yang transkripnya "Terima kasih." padahal label Makian.
+# TERNYATA audio id=294 itu speech ASLI ("dasar tolol") yang Whisper SALAH DENGAR
+# jadi mirip boilerplate -- bukan halusinasi dari noise. Threshold 0.45 + gate frasa
+# itu malah NUTUP deteksi bullying asli (transkrip salah, tapi label classifier-nya
+# benar). Revert total ke 0.6 tanpa gate frasa -- lebih aman salah TRANSKRIP daripada
+# salah nutup LABEL bullying asli. Jangan diulang tanpa dengerin audio aslinya dulu
+# via /audio/{filename} buat verifikasi itu beneran noise atau speech asli.
 NO_SPEECH_PROB_THRESHOLD = 0.6
 AVG_LOGPROB_THRESHOLD = -1.0
 COMPRESSION_RATIO_THRESHOLD = 2.4
 MIN_CONFIDENCE_THRESHOLD = 0.3
+
+# .Placeholder KOSMETIK doang, TIDAK PERNAH pengaruhi pred_label/filtered_reason --
+# beda dari BOILERPLATE_HALLUCINATIONS yang direvert di atas (itu salah karena ikut
+# nutup label). Whisper sering ngeluarin frasa umum ini walau bukan cuma dari noise
+# murni (bisa juga salah dengar ucapan pendek, mis. id=294 "dasar tolol"->"Terima
+# kasih."). Classifier tetap jalan pakai teks ASLI (text_clean) buat TF-IDF SEBELUM
+# placeholder ini diterapkan -- ini cuma ganti string yang DITAMPILKAN di paling akhir.
+COMMON_MISHEARD_PHRASES = {
+    "terima kasih",
+    "terima kasih kerana menonton",
+    "terima kasih sudah menonton",
+    "terima kasih telah menonton",
+    "terima kasih banyak",
+    "subscribe",
+    "jangan lupa subscribe",
+    "like and subscribe",
+    "sampai jumpa",
+}
 
 _knn_model = None
 _tfidf_vectorizer = None
@@ -50,9 +78,12 @@ def load_artifacts():
     with open(os.path.join(MODEL_DIR, "feature_weights.json")) as f:
         _feature_weights = json.load(f)
 
-    # Upgrade dari "base": akurasi transkripsi ID-Gaul/Sunda kurang memadai (banyak
-    # gibberish di transkrip nyata), latency lebih besar masih bisa ditoleransi.
-    _whisper_model = whisper.load_model("small")
+    # faster-whisper (bukan openai-whisper) -- dari benchmark 2026-08-11
+    # (compare_backend_classification.py): akurasi klasifikasi akhir 86% vs 82%
+    # openai-whisper di sample 50 file yang sama, DAN ~1.5x lebih cepat. language="id"
+    # (bukan "su" -- "su" menang di similarity teks doang tapi KALAH di akurasi
+    # klasifikasi akhir, lihat whisper_local_test/results/). int8 quantization di CPU.
+    _whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
 
     print("Semua artifact model berhasil dimuat.")
 
@@ -79,17 +110,26 @@ def clean_text(text):
 
 
 def transcribe_audio(filepath):
-    result = _whisper_model.transcribe(filepath, language="id", fp16=False)
-    segments = result.get("segments", [])
+    # vad_filter=True WAJIB ADA -- ini yang bikin gate anti-halusinasi tetap kuat di
+    # faster-whisper (audio non-speech di-strip SEBELUM masuk decoder, jadi nggak
+    # sempat "ngarang" teks kayak "Terima kasih..." dari noise; segments kosong ->
+    # fallback no_speech_prob=1.0 di bawah). Divalidasi di whisper_local_test/
+    # test_hallucination_gate.py (2026-08-11) pakai audio sintetis non-speech.
+    segments, _info = _whisper_model.transcribe(
+        filepath, language="id", beam_size=5, vad_filter=True
+    )
+    segments = list(segments)
     if segments:
-        no_speech_prob = sum(s["no_speech_prob"] for s in segments) / len(segments)
-        avg_logprob = sum(s["avg_logprob"] for s in segments) / len(segments)
-        compression_ratio = sum(s["compression_ratio"] for s in segments) / len(segments)
+        text = " ".join(s.text.strip() for s in segments).strip()
+        no_speech_prob = sum(s.no_speech_prob for s in segments) / len(segments)
+        avg_logprob = sum(s.avg_logprob for s in segments) / len(segments)
+        compression_ratio = sum(s.compression_ratio for s in segments) / len(segments)
     else:
+        text = ""
         no_speech_prob = 1.0
         avg_logprob = 0.0        # netral — is_no_speech sudah pasti True lewat no_speech_prob
         compression_ratio = 1.0  # netral — idem
-    return result["text"].strip(), no_speech_prob, avg_logprob, compression_ratio
+    return text, no_speech_prob, avg_logprob, compression_ratio
 
 
 def predict(filepath):
@@ -131,12 +171,24 @@ def predict(filepath):
     if is_no_speech:
         pred_label = "Normal"
         filtered_reason = "no_speech"
+        # .Whisper sering ngarang teks boilerplate ("Terima kasih...") dari audio
+        # senyap/noise murni -- teks itu nol nilai diagnostiknya (bukan cerminan isi
+        # audio), jadi diganti placeholder biar nggak nyampah di dashboard/riwayat.
+        # File audio ASLI tetap tersimpan & playable via /audio/{filename} buat
+        # verifikasi manual kalau perlu -- yang diganti cuma teks halusinasinya.
+        transcript = "noise"
     elif is_hallucinated:
         pred_label = "Normal"
         filtered_reason = "hallucinated_transcript"
     elif is_low_confidence:
         pred_label = "Normal"
         filtered_reason = "low_confidence"
+
+    # .Kosmetik doang -- pred_label/filtered_reason SUDAH final di atas, ini nggak
+    # ikut ngubah apa pun soal klasifikasi. text_clean != "noise" biar nggak dobel
+    # placeholder buat kasus is_no_speech yang udah diganti duluan.
+    if text_clean in COMMON_MISHEARD_PHRASES and transcript != "noise":
+        transcript = "[transkrip tidak jelas]"
 
     return {
         "label": pred_label,

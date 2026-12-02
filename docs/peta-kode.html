@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peta Kode Bullying Detector</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+html{color-scheme:light dark}
+[hidden]{display:none!important}
+body{margin:0}
+/* Layout: header + 2 tab utama (Struktur / Jalankan), tiap tab punya sub-pilihan server vs firmware. Kanvas SVG kiri, panel detail kanan. */
+:root{
+  --bg:#f2f3ef; --panel:#fbfbf8; --ink:#1c2326; --mute:#5d686c; --line:#d4d8d2;
+  --accent:#0a7570; --accent-soft:#d6ebe8; --warn:#a85a08; --warn-soft:#f5e4cc; --bad:#b3261e; --bad-soft:#f6dcd9;
+  --code-bg:#1c2326; --code-ink:#e6ebe8; --code-hl:#2f5a57;
+  --sans:'IBM Plex Sans',system-ui,sans-serif; --mono:'IBM Plex Mono',ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#12171a; --panel:#1a2125; --ink:#e4e9e6; --mute:#8d999d; --line:#2f393e;
+  --accent:#3fc1b9; --accent-soft:#17403e; --warn:#e5a04d; --warn-soft:#3d2d14; --bad:#f08a82; --bad-soft:#42201d;
+  --code-bg:#0c1012; --code-ink:#dfe6e3; --code-hl:#245552; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#12171a; --panel:#1a2125; --ink:#e4e9e6; --mute:#8d999d; --line:#2f393e;
+  --accent:#3fc1b9; --accent-soft:#17403e; --warn:#e5a04d; --warn-soft:#3d2d14; --bad:#f08a82; --bad-soft:#42201d;
+  --code-bg:#0c1012; --code-ink:#dfe6e3; --code-hl:#245552; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5;
+  padding-block:20px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
+.sub{color:var(--mute);margin:2px 0 0;max-width:70ch}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.tab{font:inherit;font-weight:500;background:none;border:0;color:var(--mute);padding:9px 14px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.tab:focus-visible,.chip:focus-visible,.btn:focus-visible,.node:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chip{font:inherit;font-size:13px;background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:4px 12px;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.chiplabel{color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-right:4px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.canvas{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow-x:auto;padding:8px}
+.side{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px;min-width:0}
+.side h3{margin:0 0 2px;font-family:var(--mono);font-size:15px;font-weight:500;word-break:break-all}
+.side .meta{font-family:var(--mono);font-size:12px;color:var(--mute);margin-bottom:10px}
+.side p{margin:0 0 10px}
+.side h4{margin:12px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--mute);font-weight:600}
+.tag{display:inline-block;font-family:var(--mono);font-size:12px;padding:1px 7px;margin:0 4px 4px 0;border-radius:3px;background:var(--accent-soft);color:var(--ink);cursor:pointer;border:0}
+.hint{color:var(--mute);font-size:13px}
+svg text{font-family:var(--mono);font-size:12px;fill:var(--ink)}
+.mod rect.box{fill:var(--bg);stroke:var(--line)}
+.mod .mt{font-family:var(--sans);font-weight:600;font-size:12px}
+.mod .mf{fill:var(--mute);font-size:11px}
+.node rect{fill:var(--panel);stroke:var(--line)}
+.node{cursor:pointer}
+.node:hover rect{stroke:var(--accent)}
+.node.route rect{stroke:var(--accent)}
+.node.sel rect{fill:var(--accent);stroke:var(--accent)}
+.node.sel text{fill:var(--bg)}
+.node.rel rect{fill:var(--accent-soft);stroke:var(--accent)}
+.node.dim{opacity:.3}
+.node .sm{fill:var(--mute);font-size:10px}
+.node.sel .sm{fill:var(--bg)}
+.edge{fill:none;stroke:var(--mute);stroke-width:1.2;opacity:.55}
+.edge.dash{stroke-dasharray:5 4}
+.edge.hot{stroke:var(--accent);stroke-width:2;opacity:1}
+.edge.dim{opacity:.08}
+.arr{fill:var(--mute)} .arr.hot{fill:var(--accent)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--mute);padding:4px 4px 0}
+/* simulator */
+.sim{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+@media(max-width:900px){.sim{grid-template-columns:minmax(0,1fr)}}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{font:inherit;font-weight:500;background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:5px;padding:6px 14px;cursor:pointer}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.btn:disabled{opacity:.4;cursor:default}
+.prog{flex:1;min-width:120px;height:4px;background:var(--line);border-radius:2px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--accent);transition:width .2s}
+.stepbox{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px}
+.stepbox h3{margin:0 0 4px;font-size:16px;font-weight:600}
+.stepbox .where{font-family:var(--mono);font-size:12px;color:var(--mute);margin-bottom:8px}
+pre.code{background:var(--code-bg);color:var(--code-ink);font-family:var(--mono);font-size:12.5px;line-height:1.55;padding:12px;border-radius:5px;overflow-x:auto;margin:10px 0 0;white-space:pre}
+pre.code b{font-weight:400;background:var(--code-hl);display:inline-block;width:100%}
+.state{display:grid;grid-template-columns:auto 1fr;gap:0;font-family:var(--mono);font-size:12.5px;border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow:hidden}
+.state div{padding:5px 10px;border-bottom:1px solid var(--line);min-width:0;overflow-wrap:anywhere}
+.state div:nth-last-child(-n+2){border-bottom:0}
+.state .k{color:var(--mute);border-right:1px solid var(--line)}
+.state .changed{background:var(--accent-soft)}
+.state .v.ok{color:var(--accent)} .state .v.bad{color:var(--bad)} .state .v.warn{color:var(--warn)}
+.statehead{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--mute);font-weight:600;margin:0 0 6px}
+.lanes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.lane{border:1px solid var(--line);border-radius:6px;padding:10px;background:var(--panel);min-height:76px;min-width:0}
+.lane.on{border-color:var(--accent);background:var(--accent-soft)}
+.lane h5{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--mute)}
+.lane p{margin:0;font-size:13px}
+.sems{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.sem{font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-radius:4px;padding:2px 8px;background:var(--panel)}
+.sem.full{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.pill{display:inline-block;font-size:12px;padding:1px 8px;border-radius:3px;font-family:var(--mono)}
+.pill.ok{background:var(--accent-soft)} .pill.bad{background:var(--bad-soft)} .pill.warn{background:var(--warn-soft)}
+.note{font-size:12px;color:var(--mute)}
+.bar{height:22px;display:flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--panel)}
+.bar i{display:block;height:100%;border-right:1px solid var(--bg);font-style:normal;font-size:10px;font-family:var(--mono);line-height:22px;padding-left:4px;overflow:hidden;white-space:nowrap}
+.bar .pre{background:var(--warn-soft)} .bar .post{background:var(--accent-soft)} .bar .drop{background:var(--bad-soft);text-decoration:line-through}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>Peta Kode Bullying Detector</h1>
+    <p class="sub">Dibangun dari kode asli: <span style="font-family:var(--mono)">bullying-server</span> (FastAPI) dan <span style="font-family:var(--mono)">BullyingDetector.ino</span> (M5StickC Plus2). Klik fungsi untuk melihat siapa yang memanggilnya. Buka tab Jalankan untuk menelusuri eksekusi langkah demi langkah.</p>
+  </header>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="t-struct" aria-selected="true">Struktur kode</button>
+    <button class="tab" role="tab" id="t-run" aria-selected="false">Jalankan langkah demi langkah</button>
+  </div>
+
+  <section id="v-struct" class="wrap" style="gap:12px">
+    <div class="chips"><span class="chiplabel">Kode</span>
+      <button class="chip" id="c-server" aria-pressed="true">Server (Python)</button>
+      <button class="chip" id="c-fw" aria-pressed="false">Firmware (C++)</button>
+    </div>
+    <div class="grid">
+      <div>
+        <div class="canvas"><svg id="gsvg" role="img" aria-label="Graf pemanggilan fungsi"></svg></div>
+        <div class="legend" id="glegend"></div>
+      </div>
+      <aside class="side" id="detail"></aside>
+    </div>
+  </section>
+
+  <section id="v-run" class="wrap" style="gap:12px" hidden>
+    <div class="chips" id="scen-chips"></div>
+    <div class="ctl">
+      <button class="btn" id="b-prev">Sebelumnya</button>
+      <button class="btn pri" id="b-next">Berikutnya</button>
+      <button class="btn" id="b-reset">Ulang</button>
+      <div class="prog"><i id="prog"></i></div>
+      <span class="note" id="stepno"></span>
+    </div>
+    <div class="sim">
+      <div>
+        <div id="lanes"></div>
+        <div class="stepbox" id="stepbox"></div>
+      </div>
+      <div id="statewrap"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+const el=(t,a={},p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e};
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+
+/* ============ DATA: diambil dari AST server (edges.py) dan pembacaan .ino ============ */
+const SERVER={
+  modules:[
+    {id:'server',label:'server.py',file:'FastAPI, endpoint HTTP',col:0,nodes:[
+      ['startup_event',56,'startup'],['upload_audio',62,'POST /upload'],['get_stats',91,'GET /stats'],['predict_endpoint',103,'POST /predict'],
+      ['get_audio',168,'GET /audio/{filename}'],['history_endpoint',177,'GET /history'],['detection_stats_endpoint',195,'GET /detection-stats'],
+      ['create_student',208,'POST /students'],['list_students',225,'GET /students'],['get_student',231,'GET /students/{id}'],
+      ['edit_student',239,'PUT /students/{id}'],['remove_student',259,'DELETE /students/{id}'],['student_detections',267,'GET /students/{id}/detections'],['root',278,'GET /']]},
+    {id:'utterance_buffer',label:'utterance_buffer.py',file:'penyambung potongan audio',col:1,nodes:[
+      ['add_chunk',46],['finalize',62],['_cleanup_stale',37],['_extract_pcm',23],['_build_wav',27]]},
+    {id:'model_service',label:'model_service.py',file:'MFCC, Whisper, K-NN, gate',col:1,nodes:[
+      ['predict',135],['load_artifacts',67],['extract_mfcc_features',91],['transcribe_audio',112],['clean_text',105]]},
+    {id:'whisper_service',label:'whisper_service.py',file:'tidak dipanggil siapa pun',col:1,nodes:[['load_model',11],['transcribe_audio',17]],unused:true},
+    {id:'database',label:'database.py',file:'SQLite',col:2,nodes:[
+      ['init_db',8],['insert_detection',60],['get_history',84],['get_stats',115],['insert_student',147],['get_students',170],
+      ['get_student',197],['update_student',222],['delete_student',254],['get_detections_for_student',264]]}
+  ],
+  edges:[["database.get_detections_for_student","database.get_student"],["database.update_student","database.get_student"],["model_service.predict","model_service.clean_text"],["model_service.predict","model_service.extract_mfcc_features"],["model_service.predict","model_service.transcribe_audio"],["server.create_student","database.get_student"],["server.create_student","database.insert_student"],["server.detection_stats_endpoint","database.get_stats"],["server.edit_student","database.get_student"],["server.edit_student","database.update_student"],["server.get_student","database.get_student"],["server.history_endpoint","database.get_history"],["server.list_students","database.get_students"],["server.predict_endpoint","database.insert_detection"],["server.predict_endpoint","model_service.predict"],["server.predict_endpoint","utterance_buffer.add_chunk"],["server.predict_endpoint","utterance_buffer.finalize"],["server.remove_student","database.delete_student"],["server.startup_event","database.init_db"],["server.startup_event","model_service.load_artifacts"],["server.student_detections","database.get_detections_for_student"],["utterance_buffer.add_chunk","utterance_buffer._cleanup_stale"],["utterance_buffer.add_chunk","utterance_buffer._extract_pcm"],["utterance_buffer.finalize","utterance_buffer._build_wav"]],
+  info:{
+    'server.predict_endpoint':'Pintu masuk audio dari alat. Menyimpan potongan ke buffer, dan kalau is_last=true menggabungkannya, menyimpan WAV, menjalankan model, lalu menulis hasilnya ke database.',
+    'server.startup_event':'Dijalankan sekali saat server menyala: membuat tabel database dan memuat model K-NN, scaler, TF-IDF, dan Whisper ke memori.',
+    'server.history_endpoint':'Dipanggil dashboard (polling 5 detik) untuk tabel riwayat. Mendukung filter label, tanggal, dan confidence.',
+    'server.detection_stats_endpoint':'Statistik jumlah deteksi per label untuk kartu ringkasan di dashboard.',
+    'server.get_audio':'Memutar ulang file WAV asli dari audio_received/. Dipakai untuk memverifikasi hasil dengan telinga.',
+    'server.upload_audio':'Endpoint upload lama, tanpa model. Tidak memanggil fungsi lain di proyek.',
+    'utterance_buffer.add_chunk':'Menyimpan potongan ke buffer per utterance_id. Potongan lanjutan dibuang 8000 sampel pertamanya karena duplikat ekor potongan sebelumnya.',
+    'utterance_buffer.finalize':'Menggabungkan semua potongan jadi satu WAV utuh dan menghapusnya dari buffer.',
+    'utterance_buffer._cleanup_stale':'Membuang buffer yang is_last-nya tidak pernah datang dalam 30 detik (alat mati di tengah kalimat).',
+    'model_service.predict':'Inti klasifikasi: MFCC + transkrip Whisper, digabung (fusion), diprediksi K-NN, lalu melewati tiga gate anti-halusinasi.',
+    'model_service.transcribe_audio':'faster-whisper small, bahasa id, vad_filter aktif. Mengembalikan teks dan tiga skor kualitas.',
+    'model_service.load_artifacts':'Memuat model dan bobot fitur dari disk saat startup.',
+    'model_service.extract_mfcc_features':'Ekstraksi fitur suara dengan librosa: rata-rata dan simpangan baku tiap koefisien MFCC.',
+    'model_service.clean_text':'Huruf kecil, buang tanda baca, rapikan spasi, sebelum masuk TF-IDF.',
+    'whisper_service.load_model':'Modul sisa, tidak diimpor server.py. Logika yang aktif ada di model_service.py.',
+    'whisper_service.transcribe_audio':'Modul sisa, tidak diimpor server.py.',
+    'database.insert_detection':'Menulis satu baris hasil deteksi ke tabel detections, termasuk filtered_reason.',
+    'database.get_history':'Query riwayat dengan filter. Bug yang diketahui: filter tanggal tunggal mengecualikan data di tanggal akhir.',
+    'database.init_db':'Membuat tabel jika belum ada.'
+  }
+};
+const FW={
+  modules:[
+    {id:'ino',label:'BullyingDetector.ino',file:'firmware M5StickC Plus2',col:0,nodes:[
+      ['setup',361,'sekali saat boot'],['loop',421,'Core 1'],['readMicChunk',119,'Core 1'],['recordPost',178,'Core 1'],['drawUI',131,'Core 1'],
+      ['taskWifiSend',230,'Core 0'],['clientWriteAll',220,'Core 0'],['syncNtp',350,'jam']]},
+    {id:'logic',label:'logic.h',file:'fungsi murni, bisa dites di PC',col:1,nodes:[
+      ['calcRMS',18],['buildWavHeader',42],['reorderCircular',31,'dipakai tes saja']]}
+  ],
+  edges:[
+    ['ino.setup','ino.syncNtp'],['ino.setup','ino.taskWifiSend','dash','xTaskCreatePinnedToCore'],
+    ['ino.loop','ino.syncNtp'],['ino.loop','ino.readMicChunk'],['ino.loop','ino.recordPost'],['ino.loop','ino.drawUI'],
+    ['ino.loop','ino.taskWifiSend','dash','semaphore xSendReq'],
+    ['ino.recordPost','ino.drawUI'],['ino.recordPost','logic.calcRMS'],['ino.readMicChunk','logic.calcRMS'],
+    ['ino.taskWifiSend','logic.buildWavHeader'],['ino.taskWifiSend','ino.clientWriteAll']
+  ],
+  info:{
+    'ino.setup':'Boot: alokasi buffer audio di PSRAM (halt kalau gagal), nyalakan mic, sambung WiFi, sinkron jam NTP, buat semaphore, jalankan task WiFi di Core 0.',
+    'ino.loop':'Siklus utama di Core 1. Terus membaca mic. Kalau level suara mencapai 500, masuk do-while rekam lalu kirim, diulang selama buffer penuh tanpa senyap (maks 15 siklus).',
+    'ino.readMicChunk':'Membaca 512 sampel, menulisnya ke buffer pre-trigger melingkar, mengembalikan RMS.',
+    'ino.recordPost':'Merekam hingga 3 detik setelah trigger. Berhenti lebih awal jika 28 chunk berturut-turut senyap (sekitar 896 ms). Mengembalikan alasan berhenti lewat stoppedBySilence.',
+    'ino.drawUI':'Menggambar jam di layar. Dipanggil tiap chunk supaya layar tidak membeku saat merekam.',
+    'ino.taskWifiSend':'Task Core 0. Menunggu xSendReq, membangun request multipart, mengunggah, melepas Core 1 begitu unggahan selesai, lalu membuang respons server.',
+    'ino.clientWriteAll':'Menulis data ke socket dalam potongan 4 KB.',
+    'ino.syncNtp':'Sinkron jam lewat NTP. Dipanggil saat boot dan setiap WiFi tersambung ulang (v5.20).',
+    'logic.calcRMS':'Rata-rata nilai absolut buffer sebagai pendekatan RMS.',
+    'logic.buildWavHeader':'Header WAV 44 byte untuk PCM mono 16 kHz 16-bit.',
+    'logic.reorderCircular':'Menyusun ulang buffer melingkar ke urutan kronologis. Di firmware saat ini urutan itu dibuat langsung dengan dua clientWriteAll, jadi hanya test_logic yang memakainya.'
+  },
+  cross:'Lintas sistem: taskWifiSend mengirim HTTP POST /predict ke server.predict_endpoint (tab Server).'
+};
+
+/* ============ GRAF ============ */
+const NW=190,NH=30,GAP=6,MH=44,MPAD=10,COLGAP=130;
+let G=null, sel=null;
+function buildGraph(data,key){
+  const svg=$('#gsvg'); svg.innerHTML='';
+  const defs=el('defs',{},svg);
+  for(const hot of [0,1]){const m=el('marker',{id:'ar'+hot,viewBox:'0 0 10 10',refX:'9',refY:'5',markerWidth:'7',markerHeight:'7',orient:'auto-start-reverse'},defs);el('path',{d:'M0 0L10 5L0 10z',class:'arr'+(hot?' hot':'')},m)}
+  const cols={}; data.modules.forEach(m=>{(cols[m.col]=cols[m.col]||[]).push(m)});
+  const ncol=Math.max(...Object.keys(cols).map(Number))+1;
+  const colW=NW+MPAD*2; let W=ncol*colW+(ncol-1)*COLGAP+40, H=0;
+  const pos={};
+  const gE=el('g',{},svg), gM=el('g',{},svg);
+  for(const c in cols){
+    let y=10; const x=10+ c*(colW+COLGAP);
+    cols[c].forEach(m=>{
+      const h=MH+m.nodes.length*(NH+GAP)+MPAD-GAP+4;
+      const g=el('g',{class:'mod'},gM);
+      el('rect',{class:'box',x,y,width:colW,height:h,rx:5,'stroke-dasharray':m.unused?'4 3':'0'},g);
+      const t=el('text',{class:'mt',x:x+MPAD,y:y+18},g);t.textContent=m.label;
+      const f=el('text',{class:'mf',x:x+MPAD,y:y+32},g);f.textContent=m.file;
+      m.nodes.forEach((n,i)=>{
+        const id=m.id+'.'+n[0], ny=y+MH+i*(NH+GAP), nx=x+MPAD;
+        const ng=el('g',{class:'node'+(n[2]&&/^(GET|POST|PUT|DELETE)/.test(n[2])?' route':''),tabindex:0,role:'button','data-id':id},gM);
+        el('rect',{x:nx,y:ny,width:NW,height:NH,rx:3},ng);
+        const lab=n[0].length>22?n[0].slice(0,21)+'…':n[0];
+        const tx=el('text',{x:nx+8,y:ny+(n[2]?13:19)},ng);tx.textContent=lab;
+        if(n[2]){const s=el('text',{class:'sm',x:nx+8,y:ny+25},ng);s.textContent=n[2].length>30?n[2].slice(0,29)+'…':n[2]}
+        ng.addEventListener('click',()=>select(id));
+        ng.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(id)}});
+        pos[id]={x:nx,y:ny,m:m.id,name:n[0],line:n[1],sub:n[2],file:m.label,g:ng,mod:m};
+      });
+      y+=h+16; H=Math.max(H,y);
+    });
+  }
+  const edges=data.edges.map(e=>{
+    const a=pos[e[0]],b=pos[e[1]];
+    const same=a.m===b.m; let d;
+    if(same){const x=a.x+NW, y1=a.y+NH/2,y2=b.y+NH/2;d=`M${x} ${y1}C${x+38} ${y1} ${x+38} ${y2} ${x+3} ${y2}`}
+    else{const fw=b.x>a.x; const x1=fw?a.x+NW:a.x, x2=fw?b.x-3:b.x+NW+3, y1=a.y+NH/2,y2=b.y+NH/2, dx=Math.max(40,Math.abs(x2-x1)/2)*(fw?1:-1);
+      d=`M${x1} ${y1}C${x1+dx} ${y1} ${x2-dx} ${y2} ${x2} ${y2}`}
+    const p=el('path',{d,class:'edge'+(e[2]?' dash':''),'marker-end':'url(#ar0)'},gE);
+    return {a:e[0],b:e[1],p,label:e[3]};
+  });
+  svg.setAttribute('viewBox',`0 0 ${W} ${H+4}`);svg.setAttribute('width',W);svg.setAttribute('height',H+4);
+  G={pos,edges,data,key};
+}
+function select(id){
+  sel=id; const {pos,edges,data}=G;
+  const rel=new Set([id]);
+  edges.forEach(e=>{const hot=e.a===id||e.b===id; e.p.classList.toggle('hot',hot);e.p.classList.toggle('dim',!hot);
+    e.p.setAttribute('marker-end',hot?'url(#ar1)':'url(#ar0)'); if(hot){rel.add(e.a);rel.add(e.b)}});
+  for(const k in pos){const g=pos[k].g;g.classList.toggle('sel',k===id);g.classList.toggle('rel',k!==id&&rel.has(k));g.classList.toggle('dim',!rel.has(k))}
+  const p=pos[id];
+  const callers=edges.filter(e=>e.b===id), callees=edges.filter(e=>e.a===id);
+  const tags=(arr,f)=>arr.length?arr.map(e=>`<button class="tag" data-go="${f(e)}">${esc(f(e).split('.').slice(1).join('.'))}${e.label?` <span style="opacity:.6">(${esc(e.label)})</span>`:''}</button>`).join(''):'<span class="hint">tidak ada</span>';
+  $('#detail').innerHTML=`<h3>${esc(p.name)}()</h3><div class="meta">${esc(p.file)}:${p.line}${p.sub&&/^(GET|POST|PUT|DELETE)/.test(p.sub)?' · '+esc(p.sub):''}</div>
+    <p>${esc(data.info[id]||'Fungsi pendukung.')}</p>
+    <h4>Dipanggil oleh (${callers.length})</h4>${tags(callers,e=>e.a)}
+    <h4>Memanggil (${callees.length})</h4>${tags(callees,e=>e.b)}`;
+  $('#detail').querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>select(b.dataset.go)));
+}
+function clearSel(){sel=null;for(const k in G.pos){G.pos[k].g.classList.remove('sel','rel','dim')}G.edges.forEach(e=>{e.p.classList.remove('hot','dim');e.p.setAttribute('marker-end','url(#ar0)')});
+  const nm=Object.keys(G.pos).length, ne=G.edges.length;
+  $('#detail').innerHTML=`<h3>${G.key==='server'?'bullying-server':'BullyingDetector'}</h3><div class="meta">${nm} fungsi · ${ne} pemanggilan</div>
+    <p class="hint">Klik sebuah fungsi untuk menyorot pemanggilnya (masuk) dan yang dipanggilnya (keluar).</p>
+    <p>${G.key==='server'?'Mulai dari <b>predict_endpoint</b>: itu satu-satunya jalur audio dari alat ke model. Modul <b>whisper_service</b> tampak terpisah karena memang tidak diimpor.':esc(FW.cross)+' Garis putus-putus berarti sinkronisasi lewat FreeRTOS, bukan pemanggilan fungsi biasa.'}</p>`;
+  $('#glegend').innerHTML=G.key==='server'
+    ?'<span>Garis: A memanggil B</span><span>Kotak bergaris tipis hijau: endpoint HTTP</span><span>Data dari analisis AST, bukan gambar tangan</span>'
+    :'<span>Garis lurus: pemanggilan fungsi</span><span>Garis putus-putus: Core 1 ke Core 0 lewat task/semaphore</span><span>Dibaca dari .ino dan logic.h</span>';
+}
+function showGraph(key){
+  $('#c-server').setAttribute('aria-pressed',key==='server');$('#c-fw').setAttribute('aria-pressed',key==='fw');
+  buildGraph(key==='server'?SERVER:FW,key); clearSel();
+}
+$('#c-server').onclick=()=>showGraph('server');$('#c-fw').onclick=()=>showGraph('fw');
+$('#gsvg').addEventListener('click',e=>{if(e.target===$('#gsvg'))clearSel()});
+
+/* ============ SIMULATOR ============ */
+const T={nsp:0.6,lp:-1.0,cr:2.4,conf:0.3};
+const SCEN={
+  makian:{name:'Satu kalimat, makian',chunks:[{seq:1,last:true,samples:56000}],tr:'Dasar tolol.',nsp:.12,lp:-.45,cr:1.3,raw:'Makian',conf:.78,note:'Alur normal: satu potongan, lolos semua gate.'},
+  stitch:{name:'Kalimat panjang, 3 potongan',chunks:[{seq:1,last:false,samples:56000},{seq:2,last:false,samples:56000},{seq:3,last:true,samples:56000}],tr:'Kamu itu bodoh banget, nggak usah ikut kelompok kami lagi.',nsp:.08,lp:-.52,cr:1.4,raw:'Makian',conf:.71,note:'Buffer alat penuh sebelum kalimat selesai, jadi dikirim berpotongan lalu disambung server.'},
+  noise:{name:'Senyap / noise',chunks:[{seq:1,last:true,samples:56000}],tr:'',nsp:1.0,lp:0,cr:1,raw:'Normal',conf:.64,note:'VAD membuang semua audio non-suara, segments kosong, jadi no_speech_prob=1.0.',fallback:true},
+  halu:{name:'Transkrip berulang (halusinasi)',chunks:[{seq:1,last:true,samples:56000}],tr:'ya ya ya ya ya ya ya ya ya ya',nsp:.31,lp:-1.4,cr:3.1,raw:'Makian',conf:.55,note:'Ada suara tetapi Whisper mengulang-ulang. Gate halusinasi memaksa label Normal.'},
+  low:{name:'Confidence rendah',chunks:[{seq:1,last:true,samples:56000}],tr:'besok ada tugas apa ya',nsp:.15,lp:-.7,cr:1.5,raw:'Makian',conf:.27,note:'Speech asli, tetapi K-NN tidak yakin.'}
+};
+let scen='makian', step=0, steps=[], mode='server'; // mode: server | fw
+
+function buildServerSteps(s){
+  const out=[]; const uid='DEV_001_48213';
+  let buf=[];  // panjang sampel per chunk di buffer
+  const stRows=(o)=>o;
+  s.chunks.forEach((c,i)=>{
+    const dropped=c.seq>1?8000:0;
+    buf=c.seq===1?[c.samples]:[...buf,c.samples-8000];
+    out.push({title:`Potongan ${c.seq} tiba di /predict`,where:'server.py:103 predict_endpoint',
+      text:`Alat mengirim multipart: file WAV, device_id, utterance_id, seq=${c.seq}, is_last=${c.last}. Server membaca bytes file lalu memanggil add_chunk.`,
+      code:`data = await file.read()\nuid = utterance_id or f"legacy_{device_id}_..."\nutterance_buffer.add_chunk(uid, seq, data, device_id)`,hl:[2],
+      state:{utterance_id:uid,seq:c.seq,is_last:String(c.last),'ukuran WAV':(c.samples*2+44).toLocaleString('id')+' byte'}});
+    out.push({title:c.seq===1?'Buffer dibuat dari potongan pertama':'Potongan lanjutan: buang 8000 sampel duplikat',where:'utterance_buffer.py:46 add_chunk',
+      text:c.seq===1?'Header WAV 44 byte dibuang, sisanya PCM disimpan sebagai potongan pertama.':'Firmware mengisi ulang buffer pre-trigger dari ekor potongan sebelumnya, jadi 8000 sampel pertama (0,5 detik) sudah ada di potongan sebelumnya dan dibuang di sini.',
+      code:c.seq===1?`pcm = _extract_pcm(wav_bytes)   # wav_bytes[44:]\nif seq == 1:\n    buf["chunks"] = [pcm]`:`pcm = _extract_pcm(wav_bytes)\nelse:\n    buf["chunks"].append(pcm[PRE_SAMPLES_BYTES:])`,hl:c.seq===1?[2]:[2],
+      viz:{chunks:s.chunks.slice(0,i+1).map(x=>({seq:x.seq,n:x.samples})),upto:i},
+      state:{'potongan di buffer':buf.length,'sampel di buffer':buf.reduce((a,b)=>a+b,0).toLocaleString('id'),'durasi sementara':(buf.reduce((a,b)=>a+b,0)/16000).toFixed(1)+' detik'}});
+    if(!c.last) out.push({title:'is_last=false: berhenti di sini',where:'server.py:118',
+      text:'Masih ada potongan lanjutan. Server tidak menjalankan Whisper dulu karena transkrip dari fragmen yang terpotong di tengah kata sering ngaco. Responsnya cuma "buffered".',
+      code:`if not is_last:\n    return {"status": "buffered", "utterance_id": uid, "seq": seq}`,hl:[1],
+      state:{respons:'{status: "buffered"}','Whisper':'belum dijalankan','database':'belum ditulis'}});
+  });
+  const total=buf.reduce((a,b)=>a+b,0);
+  out.push({title:'Gabungkan semua potongan jadi satu WAV',where:'utterance_buffer.py:62 finalize',
+    text:'is_last=true. Semua PCM disambung dan dibungkus header WAV baru, buffer untuk utterance ini dihapus. File disimpan ke audio_received/ dengan nama bertimestamp.',
+    code:`combined_wav = utterance_buffer.finalize(uid)\n...\nwith open(filepath, "wb") as f:\n    f.write(combined_wav)`,hl:[0],
+    state:{'durasi akhir':(total/16000).toFixed(1)+' detik','file':'20261202_101530_..._DEV_001_audio_thr500.wav','buffer tersisa':0}});
+  out.push({title:'Ekstrak fitur suara (MFCC)',where:'model_service.py:91 extract_mfcc_features',
+    text:'librosa menghitung MFCC, lalu rata-rata dan simpangan baku tiap koefisien digabung jadi satu vektor. Vektor ini diskalakan dengan scaler_mfcc.',
+    code:`mfcc_vec = extract_mfcc_features(filepath).reshape(1, -1)\nmfcc_scaled = _scaler_mfcc.transform(mfcc_vec)`,hl:[0,1],
+    state:{'fitur MFCC':'vektor 1 baris (mean + std)','tahap':'1 dari 5 di predict()'}});
+  out.push({title:'Transkripsi dengan faster-whisper',where:'model_service.py:112 transcribe_audio',
+    text:s.fallback?'vad_filter=True membuang seluruh audio karena tidak ada suara. Segments kosong, sehingga dipakai nilai netral dan no_speech_prob=1.0.':'Whisper small, bahasa id, dengan VAD. Skor kualitas dirata-rata dari semua segmen.',
+    code:`segments, _ = _whisper_model.transcribe(\n    filepath, language="id", beam_size=5, vad_filter=True)\n`+(s.fallback?`# segments kosong:\ntext = ""; no_speech_prob = 1.0`:`text = " ".join(s.text.strip() for s in segments)`),hl:s.fallback?[3,4]:[2],
+    state:{transcript:s.tr?`"${s.tr}"`:'""',no_speech_prob:s.nsp,avg_logprob:s.lp,compression_ratio:s.cr}});
+  out.push({title:'TF-IDF, SVD, lalu fusion dengan MFCC',where:'model_service.py:135 predict',
+    text:'Transkrip dibersihkan (clean_text), diubah ke TF-IDF, diperkecil dimensinya dengan SVD, diskalakan. Lalu digabung dengan fitur MFCC memakai bobot w_mfcc dan w_tfidf dari produksi.',
+    code:`text_clean = clean_text(transcript)\ntfidf_scaled = _scaler_tfidf_svd.transform(_tfidf_svd.transform(...))\nfused = np.hstack([mfcc_scaled * w_mfcc, tfidf_scaled * w_tfidf])`,hl:[0,2],
+    state:{text_clean:`"${s.tr.toLowerCase().replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim()}"`,w_mfcc:'1.0 (produksi)',fused:'vektor gabungan MFCC + TF-IDF'}});
+  out.push({title:'Prediksi K-NN',where:'model_service.py:135 predict',
+    text:'K-NN memilih label dari tetangga terdekat di ruang fusion. Confidence adalah proporsi suara tetangga untuk label pemenang.',
+    code:`pred_encoded = _knn_model.predict(fused)[0]\nproba = _knn_model.predict_proba(fused)[0]\nconfidence = float(np.max(proba))`,hl:[0,2],
+    state:{pred_label:s.raw,confidence:s.conf}});
+  const noSp=s.nsp>=T.nsp||!s.tr, hal=s.lp<T.lp||s.cr>T.cr, low=s.conf<T.conf;
+  const gate=(name,cond,txt)=>({name,cond,txt});
+  let final=s.raw,reason=null,tr=s.tr||'';
+  if(noSp){final='Normal';reason='no_speech';tr='noise'}else if(hal){final='Normal';reason='hallucinated_transcript'}else if(low){final='Normal';reason='low_confidence'}
+  out.push({title:'Gate 1: apakah ini bukan suara?',where:'model_service.py:163 is_no_speech',
+    text:`Syarat: no_speech_prob ≥ ${T.nsp} atau teks kosong. Hasil: ${noSp?'YA, dipaksa Normal dan teks diganti "noise".':'tidak, lanjut ke gate berikutnya.'}`,
+    code:`is_no_speech = no_speech_prob >= 0.6 or not text_clean\nif is_no_speech:\n    pred_label = "Normal"\n    filtered_reason = "no_speech"\n    transcript = "noise"`,hl:noSp?[0,1,2,3,4]:[0],
+    state:{no_speech_prob:s.nsp,'ambang':T.nsp,'is_no_speech':[String(noSp),noSp?'bad':'ok'],pred_label:final,filtered_reason:String(reason)}});
+  if(!noSp) out.push({title:'Gate 2: apakah transkripnya halusinasi?',where:'model_service.py:164 is_hallucinated',
+    text:`Syarat: avg_logprob < ${T.lp} atau compression_ratio > ${T.cr}. Teks yang berulang-ulang punya compression_ratio tinggi. Hasil: ${hal?'YA, dipaksa Normal.':'tidak.'}`,
+    code:`is_hallucinated = (avg_logprob < -1.0\n                   or compression_ratio > 2.4)\nelif is_hallucinated:\n    pred_label = "Normal"`,hl:hal?[0,1,2,3]:[0,1],
+    state:{avg_logprob:s.lp,compression_ratio:s.cr,'is_hallucinated':[String(hal),hal?'bad':'ok'],pred_label:hal?'Normal':s.raw,filtered_reason:String(hal?'hallucinated_transcript':null)}});
+  if(!noSp&&!hal) out.push({title:'Gate 3: apakah classifier cukup yakin?',where:'model_service.py:168 is_low_confidence',
+    text:`Syarat: confidence < ${T.conf}. Ambangnya sengaja rendah supaya sinyal nyata seperti 0,45 tetap lolos. Hasil: ${low?'YA, dipaksa Normal.':'tidak, label asli dipertahankan.'}`,
+    code:`is_low_confidence = confidence < 0.3\nelif is_low_confidence:\n    pred_label = "Normal"\n    filtered_reason = "low_confidence"`,hl:low?[0,1,2,3]:[0],
+    state:{confidence:s.conf,'ambang':T.conf,'is_low_confidence':[String(low),low?'warn':'ok'],pred_label:final,filtered_reason:String(reason)}});
+  out.push({title:'Simpan ke database dan balas alat',where:'server.py:143 insert_detection',
+    text:'Satu baris ditulis ke tabel detections. Respons JSON dikirim balik, tetapi firmware hanya membuangnya.',
+    code:`detection_id = database.insert_detection(\n    filename=filename, transcript=result["transcript"],\n    predicted_label=result["label"], confidence=result["confidence"],\n    ..., filtered_reason=result["filtered_reason"])`,hl:[0],
+    state:{label:[final,final==='Normal'?'ok':'bad'],confidence:s.conf,transcript:`"${tr}"`,filtered_reason:String(reason),'dashboard':'membaca baris ini saat polling berikutnya (5 detik)'}});
+  return out;
+}
+
+function buildFwSteps(){
+  const S=(o)=>o;
+  return [
+   {title:'Boot: siapkan memori, mic, WiFi, dan semaphore',where:'BullyingDetector.ino:361 setup()',
+    text:'Tiga buffer audio dialokasi di PSRAM. Dua buffer pre-trigger (preBufStore[0] dan [1]) dianggap sudah bebas, jadi kedua semaphore xPreDone diisi. Task WiFi dijalankan di Core 0.',
+    code:`preBufStore[0] = ps_malloc(PRE_SAMPLES * 2);\n...\nxSemaphoreGive(xPreDone[0]);\nxSemaphoreGive(xPreDone[1]);\nxTaskCreatePinnedToCore(taskWifiSend, ..., 0);`,hl:[3,4,5],
+    c1:'setup() selesai, masuk loop()',c0:'taskWifiSend menunggu xSendReq',on:[0,1],
+    sem:{xSendReq:0,'xPreDone[0]':1,'xPreDone[1]':1,xSendDone:0},st:{preActive:0,smoothLevel:0,'cycles':0,snapSeq:'-',snapIsLast:'-'}},
+   {title:'Mendengarkan: mic terus mengisi buffer melingkar',where:'BullyingDetector.ino:442 readMicChunk()',
+    text:'Core 1 membaca 512 sampel (32 ms) terus-menerus dan menulisnya ke preBufStore[preActive] secara melingkar. Isinya selalu 0,5 detik terakhir, jadi awal kata tidak terpotong saat trigger.',
+    code:`int raw = readMicChunk();\nsmoothLevel = (smoothLevel * 5 + raw * 3) / 8;\nif (smoothLevel >= THR_VOICE) {   // 500`,hl:[0,1],
+    c1:'baca mic, isi buffer pre, hitung RMS',c0:'tidur (menunggu xSendReq)',on:[0],
+    sem:{xSendReq:0,'xPreDone[0]':1,'xPreDone[1]':1,xSendDone:0},st:{preActive:0,smoothLevel:'~180',cycles:0,snapSeq:'-',snapIsLast:'-'}},
+   {title:'Trigger: level suara mencapai 500',where:'BullyingDetector.ino:445-451',
+    text:'smoothLevel melewati ambang. Dibuat utteranceId sekali untuk seluruh "sesi ngomong", dipakai server untuk menyambung potongan.',
+    code:`snprintf(utteranceId, 24, "%s_%lu", DEVICE_ID, millis());\nconst int MAX_CONTINUATION_CYCLES = 15;\ndo { cycles++; ...`,hl:[0,1],
+    c1:'masuk do-while siklus 1',c0:'tidur',on:[0],
+    sem:{xSendReq:0,'xPreDone[0]':1,'xPreDone[1]':1,xSendDone:0},st:{preActive:0,smoothLevel:620,cycles:1,snapSeq:'-',snapIsLast:'-',utteranceId:'DEV_001_48213'}},
+   {title:'Siklus 1: rekam sampai buffer penuh (3,0 detik)',where:'BullyingDetector.ino:178 recordPost()',
+    text:'Pembicara terus bicara, tidak pernah ada 28 chunk senyap berturut-turut (sekitar 896 ms). Buffer 48000 sampel penuh, jadi stoppedBySilence=false: kalimat kemungkinan belum selesai.',
+    code:`while (idx < POST_SAMPLES && millis() < deadline) {\n  ...record 512 sampel...\n  if (silenceChunks >= SILENCE_CHUNKS) {  // 28\n    stoppedBySilence = true; break;\n  }\n}   // loop habis karena idx == POST_SAMPLES`,hl:[0,5],
+    c1:'recordPost() 3,0 detik, VAD tidak pernah aktif',c0:'tidur',on:[0],
+    sem:{xSendReq:0,'xPreDone[0]':1,'xPreDone[1]':1,xSendDone:0},st:{preActive:0,smoothLevel:540,cycles:1,stoppedBySilence:'false',snapPostLen:48000}},
+   {title:'Snapshot dan bangunkan Core 0',where:'BullyingDetector.ino:476-478',
+    text:'Core 1 memotret keadaan (indeks buffer, seq, is_last) lalu memberi xSendReq. is_last=false karena berhenti oleh buffer penuh, bukan senyap.',
+    code:`snapSeq    = cycles;                       // 1\nsnapIsLast = stoppedBySilence || (cycles >= 15);  // false\nxSemaphoreGive(xSendReq);`,hl:[0,1,2],
+    c1:'lanjut ke langkah berikutnya tanpa menunggu',c0:'terbangun oleh xSendReq',on:[0,1],
+    sem:{xSendReq:1,'xPreDone[0]':0,'xPreDone[1]':1,xSendDone:0},st:{preActive:0,smoothLevel:540,cycles:1,snapSeq:1,snapIsLast:'false'}},
+   {title:'Core 1 pindah ke buffer sebelah, tanpa menunggu',where:'BullyingDetector.ino:484',
+    text:'Double buffer: Core 1 membalik preActive ke 1 dan mengambil xPreDone[1] yang sudah lama bebas, jadi tidak menunggu pengiriman yang baru saja dimulai. Ekor postBuf disalin ke preBuf baru supaya rekaman berikutnya sambung tanpa celah.',
+    code:`preActive = 1 - preActive;                    // 1\nxSemaphoreTake(xPreDone[preActive], portMAX_DELAY);\nmemcpy(preBufStore[preActive],\n       postBuf + (POST_SAMPLES - PRE_SAMPLES), ...);`,hl:[0,1,2,3],
+    c1:'mic tetap direkam ke buffer 1',c0:'membangun header multipart, connect ke server',on:[0,1],
+    sem:{xSendReq:0,'xPreDone[0]':0,'xPreDone[1]':0,xSendDone:0},st:{preActive:1,cycles:1,snapSeq:1,snapIsLast:'false'}},
+   {title:'Core 0 mengunggah; Core 1 terus merekam',where:'BullyingDetector.ino:230-305 taskWifiSend()',
+    text:'Core 0 menulis header, WAV header, preBuf (dua bagian kronologis), postBuf, lalu penutup. Setelah selesai membaca preBufStore[0], xPreDone[0] dilepas. Core 1 sementara berputar membaca mic sambil mengecek xSendDone.',
+    code:`clientWriteAll(client, (uint8_t*)(pre + snap), (PRE_SAMPLES - snap) * 2);\nclientWriteAll(client, (uint8_t*)pre, snap * 2);\nxSemaphoreGive(xPreDone[snapBufIdx]);\nclientWriteAll(client, (uint8_t*)postBuf, snapPostLen * 2);`,hl:[0,1,2,3],
+    c1:'while(true): baca mic, drawUI, cek xSendDone',c0:'upload ~56000 sampel (112 KB) lewat WiFi',on:[0,1],
+    sem:{xSendReq:0,'xPreDone[0]':1,'xPreDone[1]':0,xSendDone:0},st:{preActive:1,cycles:1,sendResult:'(menunggu)'}},
+   {title:'Upload selesai: Core 1 dibebaskan',where:'BullyingDetector.ino:326',
+    text:'Core 0 tidak menunggu server menjalankan Whisper (bisa beberapa detik). Begitu upload selesai ia memberi xSendDone, lalu baru membuang respons. Ujaran baru di jendela itu tidak hilang.',
+    code:`sendResult = uploaded;\nxSemaphoreGive(xSendDone);\n// baru setelah itu: drain response, delay(1) wajib`,hl:[0,1],
+    c1:'xSendDone terdeteksi, keluar dari while(true)',c0:'membuang respons server (maks 20 detik)',on:[0,1],
+    sem:{xSendReq:0,'xPreDone[0]':1,'xPreDone[1]':0,xSendDone:1},st:{preActive:1,cycles:1,sendResult:'true',sentCount:1}},
+   {title:'Keputusan: lanjut siklus 2?',where:'BullyingDetector.ino:506',
+    text:'Kondisi do-while: upload sukses DAN berhenti bukan karena senyap DAN belum 15 siklus. Ketiganya benar, jadi rekam lagi tanpa menunggu trigger baru. Server akan menyambung potongan 1 dan 2.',
+    code:`} while (sendResult && !stoppedBySilence\n         && cycles < MAX_CONTINUATION_CYCLES);\n//   true       true (!false)      true (1 < 15)`,hl:[0,1,2],
+    c1:'cycles=2, recordPost() lagi',c0:'masih drain respons siklus 1',on:[0],
+    sem:{xSendReq:0,'xPreDone[0]':1,'xPreDone[1]':0,xSendDone:0},st:{preActive:1,cycles:2,stoppedBySilence:'false'}},
+   {title:'Siklus 2: pembicara berhenti, VAD mendeteksi senyap',where:'BullyingDetector.ino:178 recordPost()',
+    text:'Setelah 10 chunk minimal (320 ms), VAD aktif. 28 chunk berturut-turut dengan RMS di bawah 250 (sekitar 896 ms) berarti kalimat selesai. Rekaman berhenti sebelum 3 detik penuh.',
+    code:`if (liveRMS < SILENCE_THR) silenceChunks++;   // 250\nelse                        silenceChunks = 0;\nif (silenceChunks >= SILENCE_CHUNKS) {         // 28\n  stoppedBySilence = true;  break;\n}`,hl:[0,2,3],
+    c1:'recordPost() berhenti di ~1,9 detik',c0:'tidur / drain',on:[0],
+    sem:{xSendReq:0,'xPreDone[0]':1,'xPreDone[1]':0,xSendDone:0},st:{preActive:1,cycles:2,stoppedBySilence:'true',snapPostLen:'~30000'}},
+   {title:'Kirim potongan terakhir: is_last=true',where:'BullyingDetector.ino:476-478',
+    text:'snapIsLast bernilai true karena stoppedBySilence. Core 0 mengunggah seperti sebelumnya. Server menerima seq=2 dengan is_last=true, menggabungkan, lalu menjalankan model.',
+    code:`snapSeq    = 2;\nsnapIsLast = stoppedBySilence || ...;   // true\nxSemaphoreGive(xSendReq);`,hl:[0,1,2],
+    c1:'preActive 1→0, rekam buffer pre lagi',c0:'unggah potongan 2, lalu xSendDone',on:[0,1],
+    sem:{xSendReq:1,'xPreDone[0]':1,'xPreDone[1]':0,xSendDone:0},st:{preActive:1,cycles:2,snapSeq:2,snapIsLast:'true'}},
+   {title:'Selesai: kembali mendengarkan',where:'BullyingDetector.ino:506',
+    text:'stoppedBySilence=true, kondisi do-while salah, keluar. Core 1 kembali ke loop() dan menunggu trigger berikutnya, sementara server (di jaringan lain) masih memproses audio.',
+    code:`} while (sendResult && !stoppedBySilence ...);\n//            true        false  -> keluar\ndrawUI();   // kembali ke atas loop()`,hl:[0,1],
+    c1:'kembali ke readMicChunk()',c0:'tidur lagi di xSendReq',on:[0],
+    sem:{xSendReq:0,'xPreDone[0]':1,'xPreDone[1]':1,xSendDone:0},st:{preActive:0,cycles:'0 (reset saat trigger baru)',sentCount:2,stoppedBySilence:'true'}}
+  ];
+}
+
+function renderScenChips(){
+  const c=$('#scen-chips'); c.innerHTML='<span class="chiplabel">Skenario</span>';
+  const add=(id,label,pressed)=>{const b=document.createElement('button');b.className='chip';b.textContent=label;b.setAttribute('aria-pressed',pressed);b.onclick=()=>{ if(id==='fw'){mode='fw'}else{mode='server';scen=id} load()};c.appendChild(b)};
+  for(const k in SCEN) add(k,SCEN[k].name,mode==='server'&&scen===k);
+  const sep=document.createElement('span');sep.className='chiplabel';sep.style.marginLeft='10px';sep.textContent='Alat';c.appendChild(sep);
+  add('fw','Siklus rekam-kirim firmware',mode==='fw');
+}
+function load(){
+  steps=mode==='fw'?buildFwSteps():buildServerSteps(SCEN[scen]); step=0; renderScenChips(); renderStep();
+}
+let prevState={};
+function renderStep(){
+  const s=steps[step];
+  $('#prog').style.width=((step+1)/steps.length*100)+'%';
+  $('#stepno').textContent=`Langkah ${step+1} dari ${steps.length}`;
+  $('#b-prev').disabled=step===0; $('#b-next').disabled=step===steps.length-1;
+  // lanes (firmware only)
+  const L=$('#lanes');
+  if(mode==='fw'){
+    const sems=Object.entries(s.sem).map(([k,v])=>`<span class="sem ${v?'full':''}">${k}=${v}</span>`).join('');
+    L.innerHTML=`<div class="sems">${sems}</div><div class="lanes">
+      <div class="lane ${s.on.includes(0)?'on':''}"><h5>Core 1 · mic</h5><p>${esc(s.c1)}</p></div>
+      <div class="lane ${s.on.includes(1)?'on':''}"><h5>Core 0 · WiFi</h5><p>${esc(s.c0)}</p></div></div>`;
+  }else{
+    L.innerHTML=SCEN[scen].note?`<p class="note" style="margin:0 0 10px">${esc(SCEN[scen].note)} <span class="pill warn">nilai contoh</span></p>`:'';
+  }
+  // step box
+  const code=s.code.split('\n').map((ln,i)=>s.hl.includes(i)?`<b>${esc(ln)||' '}</b>`:esc(ln)).join('\n');
+  let viz='';
+  if(s.viz){const tot=s.viz.chunks.reduce((a,c,i)=>a+(i?c.n-8000:c.n),0);
+    viz='<div class="bar" style="margin-top:10px" aria-label="Susunan potongan di buffer">'+s.viz.chunks.map((c,i)=>{
+      const out=[];if(i)out.push(`<i class="drop" style="width:${8000/tot*100}%" title="duplikat dibuang"></i>`);
+      out.push(`<i class="${i?'post':'pre'}" style="width:${(i?c.n-8000:c.n)/tot*100}%">#${c.seq}</i>`);return out.join('')}).join('')+'</div><p class="note" style="margin:4px 0 0">Coret merah = 0,5 detik duplikat yang dibuang.</p>';}
+  $('#stepbox').innerHTML=`<h3>${esc(s.title)}</h3><div class="where">${esc(s.where)}</div><p style="margin:0">${esc(s.text)}</p>${viz}<pre class="code">${code}</pre>`;
+  // state
+  const rows=Object.entries(s.state).map(([k,v])=>{
+    let cls='',val=v; if(Array.isArray(v)){val=v[0];cls=v[1]}
+    const ch=String(prevState[k])!==String(val)&&step>0?'changed':'';
+    return `<div class="k ${ch}">${esc(k)}</div><div class="v ${cls} ${ch}">${esc(val)}</div>`}).join('');
+  $('#statewrap').innerHTML=`<p class="statehead">Nilai pada langkah ini</p><div class="state">${rows}</div><p class="note" style="margin-top:8px">${mode==='fw'?'Sel yang berubah dari langkah sebelumnya diberi warna.':'Sel yang berubah dari langkah sebelumnya diberi warna. Ambang gate sama dengan konstanta di model_service.py.'}</p>`;
+  prevState={}; for(const [k,v] of Object.entries(s.state)) prevState[k]=Array.isArray(v)?v[0]:v;
+}
+$('#b-next').onclick=()=>{if(step<steps.length-1){prevSnap();step++;renderStep()}};
+$('#b-prev').onclick=()=>{if(step>0){step--;recomputePrev();renderStep()}};
+$('#b-reset').onclick=()=>{step=0;prevState={};renderStep()};
+function prevSnap(){}
+function recomputePrev(){prevState={};const p=steps[step-1];if(p)for(const [k,v] of Object.entries(p.state))prevState[k]=Array.isArray(v)?v[0]:v}
+document.addEventListener('keydown',e=>{if($('#v-run').hidden)return;if(e.key==='ArrowRight')$('#b-next').click();if(e.key==='ArrowLeft')$('#b-prev').click()});
+
+/* tabs */
+function showTab(t){
+  const run=t==='run';
+  $('#t-struct').setAttribute('aria-selected',!run);$('#t-run').setAttribute('aria-selected',run);
+  $('#v-struct').hidden=run;$('#v-run').hidden=!run;
+  try{history.replaceState(null,'','#'+(run?'jalankan':'struktur'))}catch(e){}
+}
+$('#t-struct').onclick=()=>showTab('struct');$('#t-run').onclick=()=>showTab('run');
+showGraph('server'); load();
+if(location.hash==='#jalankan')showTab('run');
+</script>
+
+</body>
+</html>

@@ -27,9 +27,12 @@ def init_db():
     if "filtered_reason" not in existing_cols:
         # NULL = prediksi murni dari classifier; terisi = label di-override paksa
         # jadi "Normal" oleh gate no_speech/hallucinated/low_confidence di model_service.py.
-        # Transkrip TETAP disimpan apa adanya (tidak diganti placeholder) supaya tetap
-        # bisa diverifikasi manual — kolom ini cuma buat dashboard nandain baris yang
-        # perlu dicurigai, bukan buat menyembunyikan data.
+        # Transkrip TETAP disimpan apa adanya untuk filtered_reason=hallucinated_transcript
+        # /low_confidence (supaya tetap bisa diverifikasi manual). Pengecualian:
+        # filtered_reason=no_speech transcript-nya diganti placeholder "noise" (v2026-08-11)
+        # karena Whisper sering ngarang teks boilerplate ("Terima kasih...") dari audio
+        # senyap yang nol nilai diagnostiknya -- file audio asli tetap tersimpan terpisah
+        # buat verifikasi manual, cuma teks halusinasinya yang disembunyikan.
         cursor.execute("ALTER TABLE detections ADD COLUMN filtered_reason TEXT")
     # Tabel baru: students. TIDAK mengubah struktur tabel `detections` yang
     # sudah berjalan di production — relasi dibuat "lunak" (soft relation)

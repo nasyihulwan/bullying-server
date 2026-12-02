@@ -6,4 +6,4 @@ soundfile
 numpy
 joblib
 scikit-learn==1.9.0
-openai-whisper
+faster-whisper
